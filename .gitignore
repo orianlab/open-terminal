@@ -1,13 +1,28 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
 *.egg-info/
 dist/
 build/
+pip-wheel-metadata/
+__pypackages__/
+
+# Python test and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
 
 # venv
 .venv/
+venv/
+env/
+ENV/
 tests/node_modules/
 
 # uv
