@@ -1,6 +1,10 @@
 services:
   open-terminal:
-    image: ghcr.io/open-webui/open-terminal:agents
+    image: ghcr.io/orianlab/open-terminal:0.18.9-agents
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: agents
     container_name: open-terminal
     restart: unless-stopped
     init: true

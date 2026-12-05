@@ -11,7 +11,22 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.11
+      - name: Install project and test dependencies
+        run: uv sync --group dev
+      - name: Run tests
+        run: uv run pytest -q
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
