@@ -5,7 +5,7 @@ FROM python:3.12.16 AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # Core utilities
     coreutils findutils grep sed gawk diffutils patch \
-    less file tree bc man-db \
+    less file tree bc man-db bubblewrap \
     # Networking
     curl wget net-tools iputils-ping dnsutils netcat-openbsd socat telnet \
     openssh-client rsync \
@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zip unzip tar gzip bzip2 xz-utils zstd p7zip-full \
     # System
     procps htop lsof strace sysstat \
-    sudo tmux screen tini bubblewrap iptables ipset dnsmasq \
+    sudo tmux screen tini iptables ipset dnsmasq \
     ca-certificates gnupg apt-transport-https \
     # Capabilities (needed for setcap on Python binary)
     libcap2-bin \
