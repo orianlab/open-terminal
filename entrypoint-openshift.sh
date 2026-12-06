@@ -48,9 +48,9 @@ warn_unsupported OPEN_TERMINAL_PACKAGES
 warn_unsupported OPEN_TERMINAL_PIP_PACKAGES
 warn_unsupported OPEN_TERMINAL_NPM_PACKAGES
 
-export HOME="${HOME:-/home/user}"
+export USER="${USER:-${ORIAN_USER}}"
+export HOME="${HOME:-/home/${USER}}"
 export SHELL="${SHELL:-/bin/bash}"
-export USER="${USER:-user}"
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"

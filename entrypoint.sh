@@ -1,6 +1,13 @@
 #!/bin/bash
 set -e
 
+ORIAN_USER="${ORIAN_USER:?ORIAN_USER must be configured}"
+ORIAN_UID="${ORIAN_UID:?ORIAN_UID must be configured}"
+ORIAN_GID="${ORIAN_GID:?ORIAN_GID must be configured}"
+HOME="${HOME:-/home/${ORIAN_USER}}"
+export HOME
+export USER="${ORIAN_USER}"
+
 # -----------------------------------------------------------------------
 # Docker-secrets support: resolve <VAR>_FILE → <VAR>
 # Follows the convention used by the official PostgreSQL image.
@@ -25,16 +32,14 @@ file_env() {
 
 file_env 'OPEN_TERMINAL_API_KEY'
 
-# Fix permissions of the home directory if the user doesn't own it
-# Find out who owns /home/user
-OWNER=$(stat -c '%U' /home/user 2>/dev/null || echo "user")
+# Fix permissions of the home directory if the configured user doesn't own it
+OWNER_UID=$(stat -c '%u' "$HOME" 2>/dev/null || echo "")
 
-if [ "$OWNER" != "user" ]; then
-    # We use sudo because the container runs as 'user' but has passwordless sudo
-    sudo chown -R user:user /home/user 2>/dev/null || true
+if [ "$OWNER_UID" != "$ORIAN_UID" ]; then
+    sudo chown -R "${ORIAN_UID}:${ORIAN_GID}" "$HOME" 2>/dev/null || true
 fi
 
-# Seed essential dotfiles when /home/user is bind-mounted empty
+# Seed essential dotfiles when the home directory is bind-mounted empty
 # (Docker does not populate bind-mounts with image contents)
 if [ ! -f "$HOME/.bashrc" ]; then
     cp /etc/skel/.bashrc "$HOME/.bashrc" 2>/dev/null || true
@@ -44,14 +49,14 @@ if [ ! -f "$HOME/.profile" ]; then
 fi
 mkdir -p "$HOME/.local/bin"
 
-# Docker socket access — add user to the socket's group if mounted
+# Docker socket access — add configured user to the socket's group if mounted
 if [ -S /var/run/docker.sock ]; then
     SOCK_GID=$(stat -c '%g' /var/run/docker.sock)
     if ! getent group "$SOCK_GID" > /dev/null 2>&1; then
         sudo groupadd -g "$SOCK_GID" docker-host
     fi
     SOCK_GROUP=$(getent group "$SOCK_GID" | cut -d: -f1)
-    sudo usermod -aG "$SOCK_GROUP" user
+    sudo usermod -aG "$SOCK_GROUP" "$ORIAN_USER"
 fi
 
 # Auto-install system packages
@@ -89,8 +94,8 @@ fi
 #   OPEN_TERMINAL_ALLOWED_DOMAINS="a,b"    → DNS whitelist (dnsmasq)
 #
 # Restricted mode runs a local dnsmasq that only resolves whitelisted
-# domains.  iptables blocks external DNS so the container must use the
-# local resolver.  CAP_NET_ADMIN is permanently dropped via capsh.
+# domains. iptables blocks external DNS so the container must use the
+# local resolver. CAP_NET_ADMIN is permanently dropped via capsh.
 # -----------------------------------------------------------------------
 if [ "${OPEN_TERMINAL_ALLOWED_DOMAINS+set}" = "set" ]; then
     if ! command -v iptables &>/dev/null; then
@@ -126,13 +131,12 @@ if [ "${OPEN_TERMINAL_ALLOWED_DOMAINS+set}" = "set" ]; then
             echo "no-hosts"
             echo "listen-address=127.0.0.1"
             echo "port=53"
-            echo "address=/#/"   # NXDOMAIN for everything by default
+            echo "address=/#/"
 
             IFS=',' read -ra DOMAINS <<< "$OPEN_TERMINAL_ALLOWED_DOMAINS"
             for domain in "${DOMAINS[@]}"; do
-                domain=$(echo "$domain" | xargs)  # trim
+                domain=$(echo "$domain" | xargs)
                 [ -z "$domain" ] && continue
-                # Strip wildcard prefix — dnsmasq matches all subdomains natively
                 domain="${domain#\*.}"
                 echo "server=/${domain}/${UPSTREAM_DNS}"
                 echo "ipset=/${domain}/allowed"
@@ -178,7 +182,7 @@ if [ "${OPEN_TERMINAL_ALLOWED_DOMAINS+set}" = "set" ]; then
     sudo ip6tables -A OUTPUT -j DROP
 
     echo "Egress firewall active — dropping CAP_NET_ADMIN permanently"
-    exec sudo -E PATH="$PATH" capsh --drop=cap_net_admin --user=user -- -c 'exec open-terminal "$@"' -- "$@"
+    exec sudo -E PATH="$PATH" capsh --drop=cap_net_admin --user="${ORIAN_USER}" -- -c 'exec open-terminal "$@"' -- "$@"
 fi
 
 exec open-terminal "$@"

@@ -52,6 +52,10 @@ RUN pip install --no-cache-dir --prefix=/install .
 # --------------------------------------------------------------------------
 FROM python:3.12.16-slim
 
+ARG ORIAN_USER
+ARG ORIAN_UID
+ARG ORIAN_GID
+
 # ── Runtime system packages ────────────────────────────────────────────────
 #
 # These are the only apt packages in the final image.  The list is kept
@@ -59,7 +63,7 @@ FROM python:3.12.16-slim
 #
 #   Core:        tini (PID 1), gosu (drop privileges)
 #   Utilities:   curl, git, jq, less, procps (ps/top)
-#   Firewall:    iptables, ipset, dnsmasq (egress whitelist)
+#   Firewall:   iptables, ipset, dnsmasq (egress whitelist)
 #
 # ➡️  Want more tools?  Add them here, one per line for easy diffs:
 #     e.g.  vim \
@@ -106,24 +110,26 @@ RUN pip install --no-cache-dir --no-deps . \
 
 # ── Non-root user ─────────────────────────────────────────────────────────
 #
-# The app runs as "user" (UID 1000) with NO sudo access.
+# The app runs as the configured host user and UID/GID with NO sudo access.
 # The entrypoint handles any root-level setup (iptables, chown) via gosu.
 #
-RUN useradd -m -s /bin/bash -u 1000 user
+RUN test -n "${ORIAN_USER}" && test -n "${ORIAN_UID}" && test -n "${ORIAN_GID}" && groupadd --gid "${ORIAN_GID}" "${ORIAN_USER}" && useradd -m -s /bin/bash -u "${ORIAN_UID}" -g "${ORIAN_GID}" "${ORIAN_USER}"
 
 COPY entrypoint-slim.sh /app/entrypoint-slim.sh
 RUN chmod +x /app/entrypoint-slim.sh
 
-# ── NOTE: We do NOT set "USER user" here ──────────────────────────────────
+# ── NOTE: We do NOT set "USER" here ────────────────────────────────────────
 #
 # The container starts as root so the entrypoint can:
-#   1. Fix /home/user ownership on bind mounts
+#   1. Fix the configured user's home ownership on bind mounts
 #   2. Set up iptables egress rules (if configured)
-#   3. Drop privileges via gosu → runs the app as "user"
+#   3. Drop privileges via gosu → runs the app as the configured user
 #
-# If you don't need the egress firewall, you can add "USER user" here
+# If you don't need the egress firewall, you can add a USER instruction here
 # and simplify the entrypoint — but gosu handles it cleanly either way.
 #
+ENV HOME=/home/${ORIAN_USER}
+ENV USER=${ORIAN_USER}
 ENV SHELL=/bin/bash
 ENV OPEN_TERMINAL_BROWSER_NO_SANDBOX=true
 

@@ -5,17 +5,23 @@ services:
       context: .
       dockerfile: Dockerfile
       target: agents
+      args:
+        ORIAN_USER: ${HOST_USER}
+        ORIAN_UID: ${HOST_UID}
+        ORIAN_GID: ${HOST_GID}
     container_name: open-terminal
     restart: unless-stopped
     init: true
     environment:
+      HOME: /home/${HOST_USER}
       OPEN_TERMINAL_API_KEY: ${OPEN_TERMINAL_API_KEY}
       OPEN_TERMINAL_AGENTS: codex
+      CODEX_HOME: /home/${HOST_USER}/.codex
     volumes:
-      - open-terminal-data:/home/user
+      - open-terminal-data:/home/${HOST_USER}
       - ../../:/orian-lab
-      - ${HOME}/.gitconfig:/home/user/.gitconfig:ro
-      - ${HOME}/.git-credentials:/home/user/.git-credentials:ro
+      - ${HOME}/.gitconfig:/home/${HOST_USER}/.gitconfig:ro
+      - ${HOME}/.git-credentials:/home/${HOST_USER}/.git-credentials:ro
     working_dir: /orian-lab
     expose:
       - "8000"

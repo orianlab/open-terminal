@@ -10,18 +10,22 @@ RUN pip install --no-cache-dir --prefix=/install .
 
 FROM python:3.12.16-slim
 
+ARG ORIAN_USER
+ARG ORIAN_UID=1001
+ARG ORIAN_GID=0
+
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV HOME=/home/user
+ENV HOME=/home/${ORIAN_USER}
 ENV SHELL=/bin/bash
 ENV OPEN_TERMINAL_BROWSER_NO_SANDBOX=true
-ENV USER=user
-ENV XDG_CONFIG_HOME=/home/user/.config
-ENV XDG_STATE_HOME=/home/user/.local/state
-ENV XDG_CACHE_HOME=/home/user/.cache
-ENV PATH="/home/user/.local/bin:${PATH}"
+ENV USER=${ORIAN_USER}
+ENV XDG_CONFIG_HOME=/home/${ORIAN_USER}/.config
+ENV XDG_STATE_HOME=/home/${ORIAN_USER}/.local/state
+ENV XDG_CACHE_HOME=/home/${ORIAN_USER}/.cache
+ENV PATH="/home/${ORIAN_USER}/.local/bin:${PATH}"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN test -n "${ORIAN_USER}" && apt-get update && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
         curl \
@@ -40,16 +44,16 @@ COPY open_terminal/ open_terminal/
 COPY entrypoint-openshift.sh /app/entrypoint-openshift.sh
 
 RUN pip install --no-cache-dir --no-deps . \
-    && mkdir -p /home/user/.local/bin /home/user/.config /home/user/.local/state /home/user/.cache \
-    && chgrp -R 0 /home/user /app \
-    && chmod -R g=u /home/user /app \
+    && mkdir -p /home/${ORIAN_USER}/.local/bin /home/${ORIAN_USER}/.config /home/${ORIAN_USER}/.local/state /home/${ORIAN_USER}/.cache \
+    && chgrp -R 0 /home/${ORIAN_USER} /app \
+    && chmod -R g=u /home/${ORIAN_USER} /app \
     && chmod +x /app/entrypoint-openshift.sh
 
-WORKDIR /home/user
+WORKDIR /home/${ORIAN_USER}
 
 EXPOSE 8000
 
-USER 1001
+USER ${ORIAN_UID}
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint-openshift.sh"]
 CMD ["run"]

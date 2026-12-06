@@ -53,18 +53,22 @@ file_env() {
 file_env 'OPEN_TERMINAL_API_KEY'
 
 
-# ── Helper: drop privileges to "user" ─────────────────────────────────────
+# ── Helper: drop privileges to configured user ────────────────────────────
 #
 # Detects gosu (Debian) vs su-exec (Alpine) automatically.
 # Both do the same thing: exec a command as a different user.
 #
+ORIAN_USER="${ORIAN_USER:?ORIAN_USER must be configured}"
+ORIAN_UID="${ORIAN_UID:?ORIAN_UID must be configured}"
+ORIAN_GID="${ORIAN_GID:?ORIAN_GID must be configured}"
+ORIAN_HOME="${HOME:-/home/${ORIAN_USER}}"
+
 drop_to_user() {
     if command -v gosu >/dev/null 2>&1; then
-        exec gosu user "$@"
+        exec gosu "${ORIAN_UID}:${ORIAN_GID}" "$@"
     elif command -v su-exec >/dev/null 2>&1; then
-        exec su-exec user "$@"
+        exec su-exec "${ORIAN_UID}:${ORIAN_GID}" "$@"
     else
-        # Fallback: already running as the right user
         exec "$@"
     fi
 }
@@ -72,20 +76,20 @@ drop_to_user() {
 
 # ── Home directory setup ──────────────────────────────────────────────────
 #
-# When /home/user is bind-mounted empty, Docker doesn't populate it with
-# the image contents.  We seed essential dotfiles so bash works properly.
+# When the configured home directory is bind-mounted empty, Docker doesn't
+# populate it with the image contents. We seed essential dotfiles so bash
+# works properly.
 #
 fix_home() {
-    local home="/home/user"
+    local home="${ORIAN_HOME}"
 
-    # Fix ownership if the mount changed it (works on both GNU and BusyBox stat)
     local owner_uid
-    owner_uid=$(stat -c '%u' "$home" 2>/dev/null) || owner_uid=$(stat -f '%u' "$home" 2>/dev/null) || owner_uid="1000"
-    if [ "$owner_uid" != "1000" ]; then
-        chown -R user:user "$home" 2>/dev/null || true
+    owner_uid=$(stat -c '%u' "$home" 2>/dev/null) || owner_uid=$(stat -f '%u' "$home" 2>/dev/null) || owner_uid=""
+
+    if [ "$owner_uid" != "${ORIAN_UID}" ]; then
+        chown -R "${ORIAN_UID}:${ORIAN_GID}" "$home" 2>/dev/null || true
     fi
 
-    # Seed bashrc / profile from skeleton if missing
     if [ ! -f "$home/.bashrc" ]; then
         if [ -f /etc/skel/.bashrc ]; then
             cp /etc/skel/.bashrc "$home/.bashrc" 2>/dev/null || true
@@ -98,7 +102,7 @@ fix_home() {
     fi
 
     mkdir -p "$home/.local/bin"
-    chown -R user:user "$home" 2>/dev/null || true
+    chown -R "${ORIAN_UID}:${ORIAN_GID}" "$home" 2>/dev/null || true
 }
 
 
@@ -109,7 +113,7 @@ fix_home() {
 #   OPEN_TERMINAL_ALLOWED_DOMAINS="a,b"    → DNS whitelist via dnsmasq
 #
 # When restricted, a local dnsmasq resolves only whitelisted domains.
-# iptables blocks all other outbound traffic.  CAP_NET_ADMIN is then
+# iptables blocks all other outbound traffic. CAP_NET_ADMIN is then
 # permanently dropped so the rules can't be undone from inside.
 #
 setup_egress_firewall() {
@@ -118,27 +122,18 @@ setup_egress_firewall() {
         exit 1
     fi
 
-    # Flush any prior OUTPUT rules
     iptables -F OUTPUT 2>/dev/null || true
 
-    # Capture upstream DNS before replacing resolv.conf, including in deny-all mode.
     UPSTREAM_DNS=$(grep -m1 '^nameserver' /etc/resolv.conf | awk '{print $2}')
     UPSTREAM_DNS="${UPSTREAM_DNS:-8.8.8.8}"
 
     if [ -z "$OPEN_TERMINAL_ALLOWED_DOMAINS" ]; then
-        # ── Deny-all mode ──────────────────────────────────────────────
         echo "Egress: blocking ALL outbound traffic"
     else
-        # ── Restricted mode (DNS whitelist + ipset) ────────────────────
         echo "Egress: DNS whitelist — $OPEN_TERMINAL_ALLOWED_DOMAINS"
 
-        # Create ipset for dynamically resolved IPs
         ipset create allowed hash:ip -exist
 
-        # Generate dnsmasq config:
-        #   - NXDOMAIN for everything by default
-        #   - Forward allowed domains to upstream DNS
-        #   - Auto-add resolved IPs to the 'allowed' ipset
         mkdir -p /etc/dnsmasq.d
         {
             echo "user=dnsmasq"
@@ -146,13 +141,11 @@ setup_egress_firewall() {
             echo "no-hosts"
             echo "listen-address=127.0.0.1"
             echo "port=53"
-            echo "address=/#/"   # NXDOMAIN for everything by default
+            echo "address=/#/"
 
-            # Process each comma-separated domain
             echo "$OPEN_TERMINAL_ALLOWED_DOMAINS" | tr ',' '\n' | while read -r domain; do
                 domain=$(echo "$domain" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
                 [ -z "$domain" ] && continue
-                # Strip wildcard prefix — dnsmasq matches all subdomains natively
                 domain="${domain#\*.}"
                 echo "server=/${domain}/${UPSTREAM_DNS}"
                 echo "ipset=/${domain}/allowed"
@@ -160,15 +153,11 @@ setup_egress_firewall() {
             done
         } > /etc/dnsmasq.d/egress.conf
 
-        # Start dnsmasq as a background daemon
         dnsmasq --conf-file=/etc/dnsmasq.d/egress.conf
         echo "dnsmasq started (upstream: ${UPSTREAM_DNS})"
 
-        # Point the container at our local resolver
         echo "nameserver 127.0.0.1" > /etc/resolv.conf
 
-        # Match the original destination: Docker rewrites its embedded DNS port.
-        # Check DNS before allowing loopback or established connections.
         for protocol in udp tcp; do
             iptables -A OUTPUT -p "$protocol" -m conntrack --ctdir ORIGINAL \
                 --ctorigdst "$UPSTREAM_DNS" --ctorigdstport 53 \
@@ -178,12 +167,10 @@ setup_egress_firewall() {
         done
     fi
 
-    # Also block Docker's loopback DNS in deny-all mode.
     for protocol in udp tcp; do
         iptables -A OUTPUT -p "$protocol" -m conntrack --ctdir ORIGINAL \
             --ctorigdstport 53 -j DROP
     done
-    # Prevent direct access to Docker DNS's translated high ports as well.
     iptables -A OUTPUT -o lo -d "$UPSTREAM_DNS" -j DROP
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
@@ -191,7 +178,6 @@ setup_egress_firewall() {
         iptables -A OUTPUT -m set --match-set allowed dst -j ACCEPT
     fi
     iptables -A OUTPUT -j DROP
-    # The allowed set holds IPv4 addresses only
     ip6tables -F OUTPUT
     ip6tables -A OUTPUT -o lo -j ACCEPT
     ip6tables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
@@ -205,17 +191,17 @@ setup_egress_firewall() {
 #  Main
 # ============================================================================
 
+export HOME="${ORIAN_HOME}"
+export USER="${ORIAN_USER}"
+export PATH="${HOME}/.local/bin:${PATH}"
+
+mkdir -p "$HOME" "$HOME/.local/bin"
+
 fix_home
 
-# Export env vars for the app user (since we're running as root, these
-# won't be inherited automatically).
-export HOME="/home/user"
-export PATH="/home/user/.local/bin:${PATH}"
-
-# Call setup outside a conditional so failures stop startup under set -e.
 if [ "${OPEN_TERMINAL_ALLOWED_DOMAINS+set}" = "set" ]; then
     setup_egress_firewall
-    exec capsh --drop=cap_net_admin --user=user -- -c 'exec open-terminal "$@"' -- "$@"
+    exec capsh --drop=cap_net_admin --user="${ORIAN_UID}:${ORIAN_GID}" -- -c 'exec open-terminal "$@"' -- "$@"
 else
     drop_to_user open-terminal "$@"
 fi

@@ -2,6 +2,12 @@
 # To pick up security patches, bump this version and rebuild.
 FROM python:3.12.16 AS base
 
+ARG ORIAN_USER
+ARG ORIAN_UID
+ARG ORIAN_GID
+
+ENV DEBIAN_FRONTEND=noninteractive
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # Core utilities
     coreutils findutils grep sed gawk diffutils patch \
@@ -54,7 +60,6 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 # Not recommended for reproducible builds; prefer bumping the base image tag.
 # RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
-
 WORKDIR /app
 
 RUN pip install --no-cache-dir \
@@ -88,6 +93,7 @@ RUN printf '%s\n' \
     'esac' > /etc/chromium.d/open-terminal
 
 COPY . .
+
 # Create a capability-bearing Python copy for the server process only.
 # The system python3 stays clean so user-spawned Python processes remain
 # dumpable (readable via /proc/[pid]/fd/ for port detection).
@@ -96,13 +102,20 @@ RUN pip install --no-cache-dir . \
     && setcap cap_setgid+ep /usr/local/bin/python3-ot \
     && sed -i "1s|.*|#!/usr/local/bin/python3-ot|" "$(which open-terminal)"
 
-RUN useradd -m -s /bin/bash user && echo 'user ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+# Create the host-mapped user and configure passwordless sudo.
+RUN test -n "${ORIAN_USER}" && test -n "${ORIAN_UID}" && test -n "${ORIAN_GID}" \
+    && groupadd --gid "${ORIAN_GID}" "${ORIAN_USER}" \
+    && useradd --uid "${ORIAN_UID}" --gid "${ORIAN_GID}" --home-dir "/home/${ORIAN_USER}" --create-home --shell /bin/bash "${ORIAN_USER}" \
+    && install -d -o "${ORIAN_UID}" -g "${ORIAN_GID}" "/home/${ORIAN_USER}/.local/bin" \
+    && printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${ORIAN_USER}" > "/etc/sudoers.d/${ORIAN_USER}" \
+    && chmod 0440 "/etc/sudoers.d/${ORIAN_USER}"
 
-USER user
+USER ${ORIAN_USER}
+ENV HOME=/home/${ORIAN_USER}
 ENV SHELL=/bin/bash
 ENV OPEN_TERMINAL_BROWSER_NO_SANDBOX=true
-ENV PATH="/home/user/.local/bin:${PATH}"
-WORKDIR /home/user
+ENV PATH="/home/${ORIAN_USER}/.local/bin:${PATH}"
+WORKDIR /home/${ORIAN_USER}
 
 EXPOSE 8000
 
@@ -123,7 +136,7 @@ RUN npm install --global --prefix /usr/local --include=optional \
 
 # Agent updates are delivered by rebuilding the image.
 ENV DISABLE_AUTOUPDATER=1
-USER user
+USER ${ORIAN_USER}
 RUN codex --version && claude --version
 
 # CUDA development tools and GPU-enabled PyTorch share the full environment.
@@ -154,7 +167,7 @@ ENV NVIDIA_VISIBLE_DEVICES=all
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 ENV NVIDIA_REQUIRE_CUDA="cuda>=13.2"
 
-USER user
+USER ${ORIAN_USER}
 RUN nvcc --version \
     && python -c "import torch; assert torch.version.cuda == '13.2', torch.version.cuda"
 
