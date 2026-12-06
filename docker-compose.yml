@@ -11,9 +11,13 @@ services:
         ORIAN_GID: ${HOST_GID}
     container_name: open-terminal
     restart: unless-stopped
-    init: true
+    init: false
     environment:
       HOME: /home/${HOST_USER}
+      USER: ${HOST_USER}
+      ORIAN_USER: ${HOST_USER}
+      ORIAN_UID: ${HOST_UID}
+      ORIAN_GID: ${HOST_GID}
       OPEN_TERMINAL_API_KEY: ${OPEN_TERMINAL_API_KEY}
       OPEN_TERMINAL_AGENTS: codex
       CODEX_HOME: /home/${HOST_USER}/.codex
